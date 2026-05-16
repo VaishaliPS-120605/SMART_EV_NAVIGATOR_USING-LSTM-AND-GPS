@@ -1,4 +1,14 @@
-import type { ChargingStation } from "../shared/schema.js";
+import type { ChargingStation } from "../shared/types.js";
+
+const DEFAULT_STATION_BOOKING_CONFIG = {
+  operatingHoursStart: 6,
+  operatingHoursEnd: 23,
+  slotDurationMinutes: 30,
+  bufferTimeMinutes: 5,
+  maxConcurrentBookings: 1,
+  queueLimitPerSlot: 3,
+  advanceBookingDays: 7,
+};
 
 interface OCMStation {
   ID: number;
@@ -61,6 +71,13 @@ export class OpenChargeMapService {
     limit: number = 20
   ): Promise<ChargingStation[]> {
     try {
+      // 1. Get the key from your environment variables
+      const apiKey = process.env.OPEN_CHARGE_MAP_KEY;
+      
+      if (!apiKey) {
+        console.warn("OCM API Key is missing. Check your .env file.");
+      }
+
       const params = new URLSearchParams({
         output: 'json',
         latitude: latitude.toString(),
@@ -73,9 +90,18 @@ export class OpenChargeMapService {
         verbose: 'false'
       });
 
-      const response = await fetch(`${this.baseUrl}?${params}`);
+      // 2. Add the headers to the fetch request
+      const response = await fetch(`${this.baseUrl}?${params}`, {
+        method: 'GET',
+        headers: {
+          'X-API-Key': apiKey || '', // Case-sensitive header name
+          'User-Agent': 'EVChargeLocator/1.0', // Helps avoid automated blocking
+          'Accept': 'application/json'
+        }
+      });
       
       if (!response.ok) {
+        // Log the exact error status to help debugging
         throw new Error(`Open Charge Map API error: ${response.status} ${response.statusText}`);
       }
 
@@ -116,7 +142,7 @@ export class OpenChargeMapService {
                     this.calculateDistance(userLat, userLng, station.AddressInfo.Latitude, station.AddressInfo.Longitude);
 
     // Determine pricing based on usage type and location
-    const pricePerKwh = this.estimatePrice(station.UsageType, powerKw, station.AddressInfo.Country.Title);
+    const pricePerKwh = parseFloat(this.estimatePrice(station.UsageType, powerKw, station.AddressInfo.Country.Title).toFixed(2));
 
     // Generate amenities based on station info
     const amenities = this.generateAmenities(station);
@@ -126,10 +152,11 @@ export class OpenChargeMapService {
                       station.StatusType?.IsOperational !== false;
 
     return {
+      ...DEFAULT_STATION_BOOKING_CONFIG,
       id: `ocm-${station.ID}`,
       name: station.AddressInfo.Title || `${station.OperatorInfo?.Title || 'EV'} Charging Station`,
-      latitude: station.AddressInfo.Latitude.toString(),
-      longitude: station.AddressInfo.Longitude.toString(),
+      latitude: station.AddressInfo.Latitude,
+      longitude: station.AddressInfo.Longitude,
       address,
       totalPorts,
       availablePorts,
@@ -199,31 +226,30 @@ export class OpenChargeMapService {
     return 7; // Default AC charging
   }
 
-  private estimatePrice(usageType: OCMStation['UsageType'], powerKw: number, country: string): string {
+  private estimatePrice(usageType: OCMStation['UsageType'], powerKw: number, country: string): number {
     // Free charging indicators
     if (usageType?.Title?.toLowerCase().includes('free') ||
         usageType?.IsPayAtLocation === false) {
-      return 'Free';
+      return 0;
     }
 
     // Country-based pricing estimates (in local currency per kWh)
-    const countryPricing: { [key: string]: { currency: string; rate: number } } = {
-      'United States': { currency: '$', rate: powerKw > 50 ? 0.35 : 0.25 },
-      'Canada': { currency: 'CAD$', rate: powerKw > 50 ? 0.45 : 0.30 },
-      'United Kingdom': { currency: '£', rate: powerKw > 50 ? 0.45 : 0.35 },
-      'Germany': { currency: '€', rate: powerKw > 50 ? 0.55 : 0.40 },
-      'France': { currency: '€', rate: powerKw > 50 ? 0.50 : 0.35 },
-      'Netherlands': { currency: '€', rate: powerKw > 50 ? 0.65 : 0.45 },
-      'Norway': { currency: 'NOK', rate: powerKw > 50 ? 3.5 : 2.5 },
-      'Sweden': { currency: 'SEK', rate: powerKw > 50 ? 4.5 : 3.0 },
-      'India': { currency: '₹', rate: powerKw > 50 ? 12 : 8 },
-      'China': { currency: '¥', rate: powerKw > 50 ? 1.8 : 1.2 },
-      'Japan': { currency: '¥', rate: powerKw > 50 ? 35 : 25 },
-      'Australia': { currency: 'AUD$', rate: powerKw > 50 ? 0.55 : 0.40 },
+    const countryPricing: { [key: string]: number } = {
+      'United States': powerKw > 50 ? 0.35 : 0.25,
+      'Canada': powerKw > 50 ? 0.45 : 0.30,
+      'United Kingdom': powerKw > 50 ? 0.45 : 0.35,
+      'Germany': powerKw > 50 ? 0.55 : 0.40,
+      'France': powerKw > 50 ? 0.50 : 0.35,
+      'Netherlands': powerKw > 50 ? 0.65 : 0.45,
+      'Norway': powerKw > 50 ? 3.5 : 2.5,
+      'Sweden': powerKw > 50 ? 4.5 : 3.0,
+      'India': powerKw > 50 ? 12 : 8,
+      'China': powerKw > 50 ? 1.8 : 1.2,
+      'Japan': powerKw > 50 ? 35 : 25,
+      'Australia': powerKw > 50 ? 0.55 : 0.40,
     };
 
-    const pricing = countryPricing[country] || { currency: '$', rate: powerKw > 50 ? 0.35 : 0.25 };
-    return `${pricing.currency}${pricing.rate.toFixed(2)}`;
+    return countryPricing[country] ?? (powerKw > 50 ? 0.35 : 0.25);
   }
 
   private generateAmenities(station: OCMStation): string[] {
@@ -281,11 +307,11 @@ export class OpenChargeMapService {
     return amenities;
   }
 
-  private getStationStatus(isOperational: boolean, availablePorts: number, totalPorts: number): string {
-    if (!isOperational) return 'Out of Service';
-    if (availablePorts === 0) return 'Busy';
-    if (availablePorts === totalPorts) return 'Available';
-    return 'Partially Available';
+  private getStationStatus(isOperational: boolean, availablePorts: number, totalPorts: number): 'available' | 'busy' | 'offline' | 'full' {
+    if (!isOperational) return 'offline';
+    if (availablePorts === 0) return 'full';
+    if (availablePorts === totalPorts) return 'available';
+    return 'busy';
   }
 
   private calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {

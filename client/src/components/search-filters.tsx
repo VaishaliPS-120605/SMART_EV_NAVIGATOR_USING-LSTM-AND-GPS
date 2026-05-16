@@ -49,10 +49,11 @@ export default function SearchFiltersComponent({ filters, onFiltersChange }: Sea
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="5">Within 5 miles</SelectItem>
-                <SelectItem value="10">Within 10 miles</SelectItem>
-                <SelectItem value="25">Within 25 miles</SelectItem>
-                <SelectItem value="50">Within 50 miles</SelectItem>
+                <SelectItem value="5">Within 5 km</SelectItem>
+                <SelectItem value="10">Within 10 km</SelectItem>
+                <SelectItem value="25">Within 25 km</SelectItem>
+                <SelectItem value="50">Within 50 km</SelectItem>
+                <SelectItem value="1000">All Stations</SelectItem>
               </SelectContent>
             </Select>
           </div>

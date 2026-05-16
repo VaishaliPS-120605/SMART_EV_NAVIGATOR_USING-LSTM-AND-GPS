@@ -47,6 +47,53 @@
   --neutral-700: hsl(0, 0%, 38%);
   --neutral-800: hsl(0, 0%, 26%);
   --neutral-900: hsl(0, 0%, 13%);
+
+  /* Settings variables */
+  --font-size-base: 16px;
+}
+
+/* Layout Density Styles */
+[data-density="compact"] {
+  --spacing-xs: 0.25rem;
+  --spacing-sm: 0.5rem;
+  --spacing-md: 0.75rem;
+  --spacing-lg: 1rem;
+  --spacing-xl: 1.5rem;
+}
+
+[data-density="normal"] {
+  --spacing-xs: 0.5rem;
+  --spacing-sm: 0.75rem;
+  --spacing-md: 1rem;
+  --spacing-lg: 1.5rem;
+  --spacing-xl: 2rem;
+}
+
+[data-density="spacious"] {
+  --spacing-xs: 0.75rem;
+  --spacing-sm: 1rem;
+  --spacing-md: 1.5rem;
+  --spacing-lg: 2rem;
+  --spacing-xl: 3rem;
+}
+
+/* High Contrast Mode */
+.high-contrast {
+  --background: hsl(0, 0%, 0%);
+  --foreground: hsl(0, 0%, 100%);
+  --muted: hsl(0, 0%, 10%);
+  --muted-foreground: hsl(0, 0%, 90%);
+  --card: hsl(0, 0%, 5%);
+  --card-foreground: hsl(0, 0%, 100%);
+  --border: hsl(0, 0%, 30%);
+  --input: hsl(0, 0%, 20%);
+}
+
+/* No Animations */
+.no-animations * {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
 }
 
 .dark {
@@ -265,5 +312,18 @@
 
   .dark .shadow-card-hover {
     box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3), 0 4px 6px -2px rgba(0, 0, 0, 0.2);
+  }
+
+  /* Leaflet map stacking: keep map under global overlays */
+  .leaflet-container {
+    z-index: 0;
+  }
+
+  .leaflet-pane,
+  .leaflet-control,
+  .leaflet-popup-pane,
+  .leaflet-overlay-pane,
+  .leaflet-marker-pane {
+    z-index: 0;
   }
 }

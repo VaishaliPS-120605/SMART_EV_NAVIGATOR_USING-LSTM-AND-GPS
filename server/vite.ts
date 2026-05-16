@@ -41,7 +41,14 @@ export async function setupVite(app: Express, server: Server) {
   });
 
   app.use(vite.middlewares);
+  
+  // Skip Vite's HTML rendering for API routes
   app.use("*", async (req, res, next) => {
+    // Let API routes through to Express handlers
+    if (req.path.startsWith("/api/")) {
+      return next();
+    }
+
     const url = req.originalUrl;
 
     try {

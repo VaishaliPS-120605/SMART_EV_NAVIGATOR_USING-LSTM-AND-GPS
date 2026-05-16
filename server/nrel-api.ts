@@ -1,4 +1,4 @@
-import type { ChargingStation } from "../shared/schema.js";
+import type { ChargingStation } from "../shared/types.js";
 
 interface NRELStation {
   id: number;
@@ -31,6 +31,16 @@ interface NRELResponse {
   fuel_stations: NRELStation[];
   total_results: number;
 }
+
+const DEFAULT_STATION_BOOKING_CONFIG = {
+  operatingHoursStart: 6,
+  operatingHoursEnd: 23,
+  slotDurationMinutes: 30,
+  bufferTimeMinutes: 5,
+  maxConcurrentBookings: 1,
+  queueLimitPerSlot: 3,
+  advanceBookingDays: 7,
+};
 
 export class NRELService {
   private readonly apiKey: string;
@@ -119,14 +129,9 @@ export class NRELService {
     const distance = this.calculateDistance(userLat, userLng, station.latitude, station.longitude);
 
     // Determine pricing
-    let pricePerKwh = '$0.25'; // Default
-    if (station.ev_pricing) {
-      pricePerKwh = station.ev_pricing;
-    } else if (powerKw >= 100) {
-      pricePerKwh = '$0.35'; // DC Fast charging premium
-    } else {
-      pricePerKwh = '$0.25'; // Level 2 pricing
-    }
+    let pricePerKwhRaw = station.ev_pricing || (powerKw >= 100 ? '$0.35' : '$0.25');
+    const parsedPrice = this.parsePriceValue(pricePerKwhRaw);
+    const pricePerKwh = parseFloat(parsedPrice.toFixed(2));
 
     // Get access info
     const access24h = station.access_days_time?.toLowerCase().includes('24') || 
@@ -163,10 +168,11 @@ export class NRELService {
     }
 
     return {
+      ...DEFAULT_STATION_BOOKING_CONFIG,
       id: `nrel-${station.id}`,
       name: station.station_name || 'EV Charging Station',
-      latitude: station.latitude.toString(),
-      longitude: station.longitude.toString(),
+      latitude: station.latitude,
+      longitude: station.longitude,
       address: `${station.street_address}, ${station.city}, ${station.state} ${station.zip}`,
       totalPorts,
       availablePorts,
@@ -181,16 +187,26 @@ export class NRELService {
     };
   }
 
-  private getStationStatus(statusCode: string, availablePorts: number, totalPorts: number): string {
-    if (statusCode === 'T') return 'Temporarily Unavailable';
-    if (statusCode === 'P') return 'Planned';
-    if (availablePorts === 0) return 'Busy';
-    if (availablePorts === totalPorts) return 'Available';
-    return 'Partially Available';
+  private getStationStatus(statusCode: string, availablePorts: number, totalPorts: number): 'available' | 'busy' | 'offline' | 'full' {
+    if (statusCode === 'T') return 'offline';
+    if (statusCode === 'P') return 'busy';
+    if (availablePorts === 0) return 'full';
+    if (availablePorts === totalPorts) return 'available';
+    return 'busy';
+  }
+
+  private parsePriceValue(value: string | undefined): number {
+    if (!value) return 0;
+    const clean = value.toString().trim().toLowerCase();
+    if (clean === 'free') return 0;
+
+    const numeric = Number(clean.replace(/[^0-9.]+/g, ''));
+    if (Number.isNaN(numeric)) return 0;
+    return numeric;
   }
 
   private calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
-    const R = 3959; // Earth's radius in miles
+    const R = 6371; // Earth's radius in kilometers
     const dLat = this.deg2rad(lat2 - lat1);
     const dLon = this.deg2rad(lon2 - lon1);
     const a =

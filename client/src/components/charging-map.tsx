@@ -1,138 +1,278 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Minus, Navigation } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { type ChargingStation } from "@shared/schema";
+import { useToast } from "@/hooks/use-toast";
+import { getGeolocationErrorMessage, requestUserLocation } from "@/lib/location";
+import { type ChargingStation } from "@shared/types";
+import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from "react-leaflet";
+import L from "leaflet";
 
 interface ChargingMapProps {
   stations: ChargingStation[];
   userLocation: { latitude: number; longitude: number };
+  vehicleLocation?: { latitude: number; longitude: number };
   onStationSelect: (station: ChargingStation) => void;
   selectedStation?: ChargingStation;
+  onRecenter?: (location: { latitude: number; longitude: number }) => void;
 }
 
-export default function ChargingMap({ stations, userLocation, onStationSelect, selectedStation }: ChargingMapProps) {
+const stationStatusColor: Record<string, string> = {
+  available: "#22c55e",
+  busy: "#f59e0b",
+  full: "#ef4444",
+  offline: "#6b7280",
+};
+
+const createStationIcon = (status: string, selected = false) => {
+  const color = stationStatusColor[status] ?? stationStatusColor.offline;
+  const size = selected ? 34 : 28;
+  const border = selected ? "#2563eb" : "#ffffff";
+
+  return L.divIcon({
+    className: "",
+    html: `<div style="
+      width: ${size}px;
+      height: ${size}px;
+      border: 3px solid ${border};
+      border-radius: 50%;
+      background: ${color};
+      box-shadow: 0 0 0 2px rgba(0,0,0,0.18);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 14px;
+      color: white;
+    ">⚡</div>`,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+    popupAnchor: [0, -size / 2],
+  });
+};
+
+function RecenterMap({ position }: { position: [number, number] }) {
+  const map = useMap();
+  useEffect(() => {
+    map.setView(position);
+  }, [map, position]);
+  return null;
+}
+
+function MapInitializer({ onReady }: { onReady: (map: L.Map) => void }) {
+  const map = useMap();
+  useEffect(() => {
+    onReady(map);
+  }, [map, onReady]);
+  return null;
+}
+
+export default function ChargingMap({ stations, userLocation, vehicleLocation, onStationSelect, selectedStation, onRecenter }: ChargingMapProps) {
+  const { toast } = useToast();
+  const mapRef = useRef<L.Map | null>(null);
   const [zoom, setZoom] = useState(13);
 
-  const getStationColor = (status: string) => {
-    switch (status) {
-      case 'available': return 'bg-ev-success';
-      case 'busy': return 'bg-ev-warning';
-      case 'full': return 'bg-ev-error';
-      default: return 'bg-neutral-400';
+  const center: [number, number] = useMemo(
+    () => [userLocation.latitude, userLocation.longitude],
+    [userLocation.latitude, userLocation.longitude]
+  );
+
+  const vehiclePosition: [number, number] | null = useMemo(() => {
+    if (vehicleLocation?.latitude && vehicleLocation?.longitude) {
+      return [vehicleLocation.latitude, vehicleLocation.longitude];
+    }
+    return null;
+  }, [vehicleLocation]);
+
+  const stationMarkers = useMemo(() => {
+    return stations.map((station) => {
+      const position: [number, number] = [
+        Number(station.latitude),
+        Number(station.longitude),
+      ];
+
+      return (
+        <Marker
+          key={station.id}
+          position={position}
+          icon={createStationIcon(station.status, selectedStation?.id === station.id)}
+          eventHandlers={{
+            click: () => onStationSelect(station),
+          }}
+        >
+          <Popup>
+            <div className="space-y-1">
+              <div className="font-semibold">{station.name}</div>
+              <div className="text-xs text-neutral-600">{station.address}</div>
+              <div className="text-xs">
+                <span className="font-medium">Status:</span> {station.status}
+              </div>
+              <div className="text-xs">
+                <span className="font-medium">Ports:</span> {station.availablePorts}/{station.totalPorts}
+              </div>
+            </div>
+          </Popup>
+        </Marker>
+      );
+    });
+  }, [stations, onStationSelect, selectedStation]);
+
+  useEffect(() => {
+    if (mapRef.current) {
+      mapRef.current.setView(center);
+    }
+  }, [center]);
+
+  useEffect(() => {
+    if (mapRef.current) {
+      mapRef.current.setZoom(zoom);
+    }
+  }, [zoom]);
+
+  const handleZoomIn = () => setZoom((z) => Math.min(z + 1, 18));
+  const handleZoomOut = () => setZoom((z) => Math.max(z - 1, 4));
+
+  const recenterToGeolocation = async () => {
+    try {
+      const currentLocation = await requestUserLocation();
+      const newCenter: [number, number] = [
+        currentLocation.latitude,
+        currentLocation.longitude,
+      ];
+
+      if (mapRef.current) {
+        mapRef.current.flyTo(newCenter, mapRef.current.getZoom());
+      }
+
+      onRecenter?.(currentLocation);
+    } catch (error) {
+      toast({
+        title: "Location Unavailable",
+        description: getGeolocationErrorMessage(error),
+        variant: "default",
+      });
     }
   };
-
-  const handleZoomIn = () => setZoom(Math.min(zoom + 1, 18));
-  const handleZoomOut = () => setZoom(Math.max(zoom - 1, 8));
 
   return (
     <Card className="bg-white rounded-xl shadow-sm border border-neutral-200 overflow-hidden">
       <div className="h-96 bg-neutral-100 relative">
-        {/* Map placeholder with street background */}
-        <div 
-          className="absolute inset-0 bg-cover bg-center"
-          style={{
-            backgroundImage: `url('data:image/svg+xml;base64,${btoa(`
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
-                <defs>
-                  <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
-                    <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#e5e7eb" stroke-width="0.5"/>
-                  </pattern>
-                </defs>
-                <rect width="100%" height="100%" fill="#f9fafb"/>
-                <rect width="100%" height="100%" fill="url(#grid)"/>
-                <path d="M50 150 Q150 100 350 200" stroke="#d1d5db" stroke-width="3" fill="none"/>
-                <path d="M100 250 Q200 200 300 300" stroke="#d1d5db" stroke-width="2" fill="none"/>
-                <path d="M150 50 Q250 100 350 150" stroke="#d1d5db" stroke-width="2" fill="none"/>
-                <rect x="80" y="120" width="60" height="40" fill="#f3f4f6" stroke="#d1d5db"/>
-                <rect x="200" y="180" width="80" height="50" fill="#f3f4f6" stroke="#d1d5db"/>
-                <rect x="150" y="280" width="70" height="45" fill="#f3f4f6" stroke="#d1d5db"/>
-                <text x="110" y="145" font-family="Arial" font-size="8" fill="#6b7280">Building</text>
-                <text x="235" y="210" font-family="Arial" font-size="8" fill="#6b7280">Mall</text>
-                <text x="180" y="305" font-family="Arial" font-size="8" fill="#6b7280">Office</text>
-              </svg>
-            `)}')`
-          }}
-        />
-        
-        {/* Map Overlay Controls */}
-        <div className="absolute top-4 right-4 flex flex-col space-y-2">
+        <MapContainer
+          center={center}
+          zoom={zoom}
+          scrollWheelZoom
+          zoomControl={false}
+          className="h-full w-full z-0"
+        >
+          <MapInitializer onReady={(map) => { mapRef.current = map; }} />
+          <TileLayer
+            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          />
+
+          <RecenterMap position={center} />
+
+          <Circle
+            center={center}
+            radius={35}
+            pathOptions={{ color: "#2563eb", fillColor: "#2563eb", fillOpacity: 0.2 }}
+          />
+
+          <Marker
+            position={center}
+            icon={L.divIcon({
+              className: "",
+              html: `<div style="width: 20px; height: 20px; border-radius: 50%; background: #2563eb; border: 3px solid #ffffff; box-shadow: 0 0 0 2px rgba(37,99,235,0.25);"></div>`,
+              iconSize: [20, 20],
+              iconAnchor: [10, 10],
+            })}
+          >
+            <Popup>
+              <div className="text-sm">
+                <div className="font-semibold">Your Location</div>
+                <div className="text-xs text-neutral-600">
+                  {center[0].toFixed(4)}, {center[1].toFixed(4)}
+                </div>
+              </div>
+            </Popup>
+          </Marker>
+
+          {vehiclePosition && (
+            <Marker
+              position={vehiclePosition}
+              icon={L.divIcon({
+                className: "",
+                html: `<div style="width: 28px; height: 28px; border-radius: 50%; background: #f97316; border: 3px solid #ffffff; box-shadow: 0 0 0 2px rgba(249,115,22,0.35);"></div>`,
+                iconSize: [28, 28],
+                iconAnchor: [14, 14],
+              })}
+            >
+              <Popup>
+                <div className="text-sm">
+                  <div className="font-semibold">Current Vehicle Location</div>
+                  <div className="text-xs text-neutral-600">
+                    {vehicleLocation?.latitude.toFixed(4)}, {vehicleLocation?.longitude.toFixed(4)}
+                  </div>
+                </div>
+              </Popup>
+            </Marker>
+          )}
+
+          {stationMarkers}
+        </MapContainer>
+
+        <div className="absolute top-4 left-4 flex flex-col space-y-2 z-50">
           <Button
             size="icon"
-            variant="outline"
-            className="w-10 h-10 bg-white shadow-lg hover:bg-neutral-50"
+            variant="default"
+            className="w-10 h-10 bg-white text-neutral-700 shadow-lg hover:bg-neutral-50"
             onClick={handleZoomIn}
           >
             <Plus className="h-4 w-4" />
           </Button>
           <Button
             size="icon"
-            variant="outline"
-            className="w-10 h-10 bg-white shadow-lg hover:bg-neutral-50"
+            variant="default"
+            className="w-10 h-10 bg-white text-neutral-700 shadow-lg hover:bg-neutral-50"
             onClick={handleZoomOut}
           >
             <Minus className="h-4 w-4" />
           </Button>
           <Button
             size="icon"
-            variant="outline"
-            className="w-10 h-10 bg-white shadow-lg hover:bg-neutral-50"
+            variant="default"
+            className="w-10 h-10 bg-white text-neutral-700 shadow-lg hover:bg-neutral-50"
+            onClick={recenterToGeolocation}
           >
             <Navigation className="h-4 w-4" />
           </Button>
         </div>
-        
-        {/* Station Markers */}
-        {stations.slice(0, 6).map((station, index) => {
-          const positions = [
-            { top: '20%', left: '32%' },
-            { top: '40%', left: '48%' },
-            { top: '32%', right: '24%' },
-            { top: '60%', left: '25%' },
-            { top: '70%', right: '30%' },
-            { top: '55%', left: '60%' },
-          ];
-          
-          const position = positions[index] || { top: '50%', left: '50%' };
-          
-          return (
-            <button
-              key={station.id}
-              className={`absolute w-8 h-8 rounded-full border-4 border-white shadow-lg flex items-center justify-center transition-transform hover:scale-110 ${getStationColor(station.status)} ${selectedStation?.id === station.id ? 'ring-2 ring-blue-500' : ''}`}
-              style={position}
-              onClick={() => onStationSelect(station)}
-            >
-              <span className="text-white text-sm">⚡</span>
-            </button>
-          );
-        })}
-        
-        {/* Current Location Marker */}
-        <div className="absolute w-4 h-4 bg-ev-primary rounded-full border-2 border-white shadow-lg animate-pulse" style={{ top: '48%', left: '40%' }} />
       </div>
-      
-      {/* Map Legend */}
+
       <div className="p-4 border-t border-neutral-200">
         <div className="flex items-center justify-between text-sm">
           <div className="flex items-center space-x-4">
             <div className="flex items-center space-x-2">
-              <div className="w-3 h-3 bg-ev-success rounded-full" />
+              <div className="w-3 h-3 rounded-full" style={{ background: stationStatusColor.available }} />
               <span className="text-neutral-600">Available</span>
             </div>
             <div className="flex items-center space-x-2">
-              <div className="w-3 h-3 bg-ev-warning rounded-full" />
+              <div className="w-3 h-3 rounded-full" style={{ background: stationStatusColor.busy }} />
               <span className="text-neutral-600">Busy</span>
             </div>
             <div className="flex items-center space-x-2">
-              <div className="w-3 h-3 bg-ev-error rounded-full" />
+              <div className="w-3 h-3 rounded-full" style={{ background: stationStatusColor.full }} />
               <span className="text-neutral-600">Full</span>
             </div>
           </div>
-          <div className="flex items-center space-x-2 text-neutral-600">
+          <Button
+            size="sm"
+            variant="ghost"
+            className="flex items-center space-x-2 text-neutral-600 hover:text-neutral-900"
+            onClick={recenterToGeolocation}
+          >
             <div className="w-3 h-3 bg-ev-primary rounded-full" />
             <span>Your Location</span>
-          </div>
+          </Button>
         </div>
       </div>
     </Card>

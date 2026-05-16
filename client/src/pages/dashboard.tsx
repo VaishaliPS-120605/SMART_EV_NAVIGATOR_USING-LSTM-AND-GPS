@@ -1,7 +1,6 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { AlertCircle, Zap, TrendingUp, TrendingDown, RotateCcw } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { AlertCircle, Zap } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import Header from "@/components/header";
@@ -11,12 +10,21 @@ import ChargingMap from "@/components/charging-map";
 import StationList from "@/components/station-list";
 import LowBatteryModal from "@/components/low-battery-modal";
 import StationDetailsModal from "@/components/station-details-modal";
-import { type Vehicle, type ChargingStation } from "@shared/schema";
-import { type SearchFilters, type StationWithDistance, type UserLocation } from "@/lib/types";
+import BookingWizard from "@/components/booking-wizard";
+import ActiveBookings from "@/components/active-bookings";
+import FloatingActionButtons from "@/components/floating-action-buttons";
+import { type Vehicle, type ChargingStation, type StationWithDistance } from "@shared/types";
+import {
+  getGeolocationErrorMessage,
+  loadStoredUserLocation,
+  requestUserLocation,
+  saveStoredUserLocation,
+} from "@/lib/location";
+import { type SearchFilters, type UserLocation } from "@/lib/types";
 
-// Calculate distance between two points (defined at top level)
+
 const calculateDistance = (lat1: number, lng1: number, lat2: number, lng2: number): number => {
-  const R = 3959; // Earth's radius in miles
+  const R = 6371; // Earth's radius in kilometers
   const dLat = (lat2 - lat1) * Math.PI / 180;
   const dLng = (lng2 - lng1) * Math.PI / 180;
   const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
@@ -27,11 +35,19 @@ const calculateDistance = (lat1: number, lng1: number, lat2: number, lng2: numbe
 };
 
 export default function Dashboard() {
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
   const [lowBatteryModalOpen, setLowBatteryModalOpen] = useState(false);
   const [stationDetailsModalOpen, setStationDetailsModalOpen] = useState(false);
-  const [selectedStation, setSelectedStation] = useState<ChargingStation | null>(null);
-  const [userLocation, setUserLocation] = useState<UserLocation>({ latitude: 47.6062, longitude: -122.3321 });
+  const [showBookingWizard, setShowBookingWizard] = useState(false);
+  const [selectedStation, setSelectedStation] = useState<StationWithDistance | null>(null);
+  const [userLocation, setUserLocation] = useState<UserLocation>(loadStoredUserLocation);
+
+  // Get current user ID from localStorage
+  const userId = typeof localStorage !== 'undefined' 
+    ? localStorage.getItem('userId') || 'default-user'
+    : 'default-user';
+  const [userLocationName, setUserLocationName] = useState<string | null>(null);
+  const watchIdRef = useRef<number | null>(null);
   const [filters, setFilters] = useState<SearchFilters>({
     query: '',
     distance: 5,
@@ -51,6 +67,18 @@ export default function Dashboard() {
   // Fetch charging stations
   const { data: stations = [], isLoading: stationsLoading } = useQuery<ChargingStation[]>({
     queryKey: ['/api/stations', userLocation.latitude, userLocation.longitude, filters.distance],
+    queryFn: async () => {
+      const searchParams = new URLSearchParams({
+        lat: userLocation.latitude.toString(),
+        lng: userLocation.longitude.toString(),
+        radius: filters.distance.toString(),
+      });
+      const response = await fetch(`/api/stations?${searchParams.toString()}`);
+      if (!response.ok) {
+        throw new Error('Failed to load charging stations');
+      }
+      return response.json();
+    },
   });
 
   // Filter stations based on search criteria
@@ -98,8 +126,8 @@ export default function Dashboard() {
       const distance = calculateDistance(
         userLocation.latitude,
         userLocation.longitude,
-        parseFloat(station.latitude),
-        parseFloat(station.longitude)
+        station.latitude,
+        station.longitude
       );
       return { ...station, distance };
     });
@@ -112,75 +140,113 @@ export default function Dashboard() {
   const [lastAlertBatteryLevel, setLastAlertBatteryLevel] = useState<number | null>(null);
   
   useEffect(() => {
-    if (vehicle && vehicle.batteryLevel <= 30 && 
-        !lowBatteryModalOpen && 
-        lastAlertBatteryLevel !== vehicle.batteryLevel) {
+    const batteryLevel = vehicle?.batteryLevel;
+    if (vehicle && batteryLevel && batteryLevel <= 30 &&
+        !lowBatteryModalOpen &&
+        lastAlertBatteryLevel !== batteryLevel) {
+      // Ensure any toast does not cover the modal
+      dismiss();
       setLowBatteryModalOpen(true);
-      setLastAlertBatteryLevel(vehicle.batteryLevel);
-      toast({
-        title: "Low Battery Alert",
-        description: `Your battery is at ${vehicle.batteryLevel}%. Find a charging station nearby.`,
-        variant: "destructive",
-      });
+      setLastAlertBatteryLevel(batteryLevel);
     }
-    
+
     // Reset alert when battery goes above 30%
-    if (vehicle && vehicle.batteryLevel > 30 && lastAlertBatteryLevel !== null) {
+    if (vehicle && batteryLevel && batteryLevel > 30 && lastAlertBatteryLevel !== null) {
       setLastAlertBatteryLevel(null);
     }
   }, [vehicle, lowBatteryModalOpen, lastAlertBatteryLevel, toast]);
 
-  // Get user's current location with enhanced accuracy
+  const refreshUserLocation = async (location?: { latitude: number; longitude: number }) => {
+    if (location) {
+      setUserLocation(location);
+      saveStoredUserLocation(location);
+      return;
+    }
+
+    try {
+      const currentLocation = await requestUserLocation();
+      setUserLocation(currentLocation);
+    } catch (error) {
+      console.warn('Geolocation failed:', error);
+      toast({
+        title: "Live Location Unavailable",
+        description: `${getGeolocationErrorMessage(error)} Using your last known/default location instead.`,
+        variant: "default",
+      });
+    }
+  };
+
+  // Get user's current location on load and keep it updated while the app is open
   useEffect(() => {
-    const getUserLocation = () => {
-      if (navigator.geolocation) {
-        // First try high accuracy GPS
-        navigator.geolocation.getCurrentPosition(
-          (position) => {
-            console.log(`User location: ${position.coords.latitude}, ${position.coords.longitude}`);
-            setUserLocation({
-              latitude: position.coords.latitude,
-              longitude: position.coords.longitude,
-            });
-          },
-          (error) => {
-            console.warn('High accuracy geolocation failed:', error);
-            // Fallback to network-based location
-            navigator.geolocation.getCurrentPosition(
-              (position) => {
-                console.log(`Fallback location: ${position.coords.latitude}, ${position.coords.longitude}`);
-                setUserLocation({
-                  latitude: position.coords.latitude,
-                  longitude: position.coords.longitude,
-                });
-              },
-              (fallbackError) => {
-                console.warn('All geolocation failed, using default Seattle location:', fallbackError);
-                toast({
-                  title: "Location Access Denied",
-                  description: "Using default location. Enable location access for better results.",
-                  variant: "default",
-                });
-              },
-              { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 }
-            );
-          },
-          { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
-        );
-      } else {
-        console.warn('Geolocation not supported');
-        toast({
-          title: "Location Not Supported",
-          description: "Your browser doesn't support location services. Using default location.",
-          variant: "default",
+    void refreshUserLocation();
+
+    if (!navigator.geolocation) return;
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (position) => {
+        const newLocation = {
+          latitude: position.coords.latitude,
+          longitude: position.coords.longitude,
+        };
+
+        setUserLocation((prev) => {
+          // Avoid frequent updates for very small movements
+          const distanceMoved = calculateDistance(
+            prev.latitude,
+            prev.longitude,
+            newLocation.latitude,
+            newLocation.longitude
+          );
+          if (distanceMoved < 0.02) return prev; // ignore < 20m changes
+          saveStoredUserLocation(newLocation);
+          return newLocation;
         });
+      },
+      (error) => {
+        console.warn('Geolocation watch failed:', error);
+      },
+      { enableHighAccuracy: false, maximumAge: 10000, timeout: 20000 }
+    );
+
+    return () => {
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+    };
+  }, []);
+
+  // Reverse geocode the current location into a human-readable place name
+  useEffect(() => {
+    if (!userLocation) return;
+
+    const abortController = new AbortController();
+    const { latitude, longitude } = userLocation;
+
+    const fetchName = async () => {
+      try {
+        const response = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`,
+          { signal: abortController.signal }
+        );
+        if (!response.ok) return;
+        const data = await response.json();
+        const displayName = data?.address?.city || data?.address?.town || data?.address?.village || data?.address?.neighbourhood || data?.display_name;
+        setUserLocationName(displayName || null);
+      } catch (err) {
+        if ((err as any)?.name !== 'AbortError') {
+          console.warn('Reverse geocode failed:', err);
+        }
       }
     };
 
-    getUserLocation();
-  }, [toast]);
+    fetchName();
 
-  const handleStationSelect = (station: ChargingStation) => {
+    return () => {
+      abortController.abort();
+    };
+  }, [userLocation]);
+
+  const handleStationSelect = (station: StationWithDistance) => {
     setSelectedStation(station);
     setStationDetailsModalOpen(true);
   };
@@ -217,9 +283,6 @@ export default function Dashboard() {
     }, 100);
   };
 
-  const handleEmergencyFindStation = () => {
-    setLowBatteryModalOpen(true);
-  };
 
   // Battery simulation mutation
   const batterySimulation = useMutation({
@@ -249,15 +312,17 @@ export default function Dashboard() {
   });
 
   const simulateBatteryDrain = () => {
-    if (vehicle && vehicle.batteryLevel > 5) {
-      const newLevel = Math.max(5, vehicle.batteryLevel - 10);
+    const batteryLevel = vehicle?.batteryLevel;
+    if (vehicle && batteryLevel && batteryLevel > 5) {
+      const newLevel = Math.max(5, batteryLevel - 10);
       batterySimulation.mutate(newLevel);
     }
   };
 
   const simulateBatteryCharge = () => {
-    if (vehicle && vehicle.batteryLevel < 100) {
-      const newLevel = Math.min(100, vehicle.batteryLevel + 15);
+    const batteryLevel = vehicle?.batteryLevel;
+    if (vehicle && batteryLevel && batteryLevel < 100) {
+      const newLevel = Math.min(100, batteryLevel + 15);
       batterySimulation.mutate(newLevel);
     }
   };
@@ -296,7 +361,18 @@ export default function Dashboard() {
       <Header />
       
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-        <BatteryStatus vehicle={vehicle} />
+        <BatteryStatus
+          vehicle={vehicle}
+          userLocation={userLocation}
+          userLocationName={userLocationName}
+        />
+        
+        {/* Active Bookings Section */}
+        {vehicle && (
+          <div className="animate-slide-up">
+            <ActiveBookings userId={userId} />
+          </div>
+        )}
         
         <SearchFiltersComponent 
           filters={filters}
@@ -310,6 +386,7 @@ export default function Dashboard() {
               stations={filteredStations}
               userLocation={userLocation}
               onStationSelect={handleStationSelect}
+              onRecenter={refreshUserLocation}
               selectedStation={selectedStation || undefined}
             />
           </div>
@@ -320,54 +397,21 @@ export default function Dashboard() {
               stations={filteredStations}
               onStationSelect={handleStationSelect}
               selectedStation={selectedStation || undefined}
+              searchRadius={filters.distance}
             />
           </div>
         </div>
       </main>
 
       {/* Enhanced Floating Action Buttons */}
-      <div className="fixed bottom-6 right-6 z-40">
-        {/* Battery Simulation Controls */}
-        <div className="flex flex-col space-y-3 mb-4">
-          <Button
-            size="sm"
-            className="w-12 h-12 bg-blue-600 hover:bg-blue-700 text-white rounded-full shadow-lg transition-all duration-300 hover:scale-105"
-            onClick={simulateBatteryCharge}
-            disabled={batterySimulation.isPending || !vehicle || vehicle.batteryLevel >= 100}
-            title="Simulate Battery Charge (+15%)"
-          >
-            <TrendingUp className="h-5 w-5" />
-          </Button>
-          
-          <Button
-            size="sm"
-            className="w-12 h-12 bg-orange-600 hover:bg-orange-700 text-white rounded-full shadow-lg transition-all duration-300 hover:scale-105"
-            onClick={simulateBatteryDrain}
-            disabled={batterySimulation.isPending || !vehicle || vehicle.batteryLevel <= 5}
-            title="Simulate Battery Drain (-10%)"
-          >
-            <TrendingDown className="h-5 w-5" />
-          </Button>
-          
-          <Button
-            size="sm"
-            className="w-12 h-12 bg-gray-600 hover:bg-gray-700 text-white rounded-full shadow-lg transition-all duration-300 hover:scale-105"
-            onClick={resetBattery}
-            disabled={batterySimulation.isPending}
-            title="Reset to Low Battery (25%)"
-          >
-            <RotateCcw className="h-4 w-4" />
-          </Button>
-        </div>
-
-        {/* Emergency Find Station FAB */}
-        <Button
-          className="w-16 h-16 gradient-error text-white rounded-full shadow-lg transition-all duration-300 hover:scale-105 animate-bounce-in"
-          onClick={handleEmergencyFindStation}
-        >
-          <AlertCircle className="h-6 w-6" />
-        </Button>
-      </div>
+      <FloatingActionButtons
+        onCharge={simulateBatteryCharge}
+        onDrain={simulateBatteryDrain}
+        onReset={resetBattery}
+        disableCharge={batterySimulation.isPending || !vehicle || (vehicle.batteryLevel ?? 0) >= 100}
+        disableDrain={batterySimulation.isPending || !vehicle || (vehicle.batteryLevel ?? 0) <= 5}
+        disableReset={batterySimulation.isPending}
+      />
 
       {/* Enhanced Footer */}
       <footer className="bg-white dark:bg-neutral-800 mt-12 border-t border-neutral-200 dark:border-neutral-700">
@@ -428,16 +472,47 @@ export default function Dashboard() {
         onClose={() => setLowBatteryModalOpen(false)}
         vehicle={vehicle}
         nearestStation={nearestAvailableStation || undefined}
+        nearestStationDistanceKm={nearestAvailableStation?.distance}
         onNavigateToStation={handleNavigateToStation}
         onViewAllStations={handleViewAllStations}
       />
 
       <StationDetailsModal
         isOpen={stationDetailsModalOpen}
-        onClose={() => setStationDetailsModalOpen(false)}
+        onClose={() => {
+          setStationDetailsModalOpen(false);
+          setShowBookingWizard(false);
+        }}
         station={selectedStation}
+        distanceKm={selectedStation?.distance}
         onStartNavigation={handleStartNavigation}
+        onBookNow={(station) => {
+          setStationDetailsModalOpen(false);
+          setShowBookingWizard(true);
+        }}
+        vehicleId={vehicle?.id}
+        userId={userId}
       />
+
+      {showBookingWizard && selectedStation && vehicle && (
+        <BookingWizard
+          stationId={selectedStation.id}
+          stationName={selectedStation.name}
+          stationConnectorTypes={selectedStation.connectorTypes}
+          vehicleId={vehicle.id}
+          userId={userId}
+          onBookingComplete={(booking) => {
+            toast({
+              title: "Booking Confirmed!",
+              description: `Your slot is confirmed. Queue position: #${booking.queuePosition}`,
+            });
+            setShowBookingWizard(false);
+            setStationDetailsModalOpen(false);
+            setSelectedStation(null);
+          }}
+          onCancel={() => setShowBookingWizard(false)}
+        />
+      )}
     </div>
   );
 }

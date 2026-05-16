@@ -1,17 +1,39 @@
 import { MapPin, Zap, Clock, Star, Wifi, CreditCard, CheckCircle, AlertCircle, XCircle } from "lucide-react";
+import { useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { type ChargingStation } from "@shared/schema";
-import { type StationWithDistance } from "@/lib/types";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { type ChargingStation, type StationWithDistance } from "@shared/types";
+import { formatIndianCurrency, formatIndianNumber } from "@/lib/utils";
 
 interface StationListProps {
   stations: StationWithDistance[];
-  onStationSelect: (station: ChargingStation) => void;
-  selectedStation?: ChargingStation;
+  onStationSelect: (station: StationWithDistance) => void;
+  onViewDetails?: (station: StationWithDistance) => void;
+  selectedStation?: StationWithDistance;
+  searchRadius?: number;
 }
 
-export default function StationList({ stations, onStationSelect, selectedStation }: StationListProps) {
+const CONNECTOR_TYPES = [
+  "Type 2",
+  "CCS",
+  "CHAdeMO",
+  "Tesla",
+  "Bharat DC-001 / GB/T",
+  "Bharat AC-001 / IEC 60309",
+  "Wall Outlet / 15A",
+];
+
+export default function StationList({ stations, onStationSelect, onViewDetails, selectedStation, searchRadius }: StationListProps) {
+  const [selectedConnectorType, setSelectedConnectorType] = useState<string>("all");
+
   const getStatusIcon = (status: string) => {
     switch (status) {
       case 'available': return <CheckCircle className="h-4 w-4 text-ev-success" />;
@@ -61,14 +83,22 @@ export default function StationList({ stations, onStationSelect, selectedStation
     return 4.2 + Math.random() * 0.7; // Mock rating between 4.2-4.9
   };
 
+  const filteredStations = selectedConnectorType === "all"
+    ? stations
+    : stations.filter(station =>
+        station.connectorTypes.includes(selectedConnectorType)
+      );
+
   return (
     <Card className="glass-effect rounded-2xl shadow-card hover:shadow-card-hover transition-all duration-300">
       <div className="p-6 border-b border-neutral-200 dark:border-neutral-700">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between mb-4">
           <div>
-            <h3 className="text-xl font-bold text-neutral-900 dark:text-white">Nearby Stations</h3>
+            <h3 className="text-xl font-bold text-neutral-900 dark:text-white">
+              {searchRadius && searchRadius > 100 ? 'All Stations' : 'Nearby Stations'}
+            </h3>
             <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
-              Found {stations.length} station{stations.length !== 1 ? 's' : ''} • Sorted by distance
+              Found {filteredStations.length} station{filteredStations.length !== 1 ? 's' : ''} • {searchRadius && searchRadius > 100 ? 'All locations' : 'Sorted by distance'}
             </p>
           </div>
           <div className="flex items-center space-x-2">
@@ -76,10 +106,26 @@ export default function StationList({ stations, onStationSelect, selectedStation
             <span className="text-sm font-medium text-ev-primary">Live Status</span>
           </div>
         </div>
+        <div className="flex items-center gap-3">
+          <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300">Filter by Connector Type:</label>
+          <Select value={selectedConnectorType} onValueChange={setSelectedConnectorType}>
+            <SelectTrigger className="w-48">
+              <SelectValue placeholder="Select connector type" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Types</SelectItem>
+              {CONNECTOR_TYPES.map((type) => (
+                <SelectItem key={type} value={type}>
+                  {type}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
       
       <div className="max-h-[500px] overflow-y-auto">
-        {stations.map((station, index) => (
+        {filteredStations.map((station, index) => (
           <div
             key={station.id}
             className={`p-6 border-b border-neutral-100 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800/50 cursor-pointer transition-all duration-200 animate-slide-up ${selectedStation?.id === station.id ? 'bg-blue-50 dark:bg-blue-900/20 border-l-4 border-l-ev-primary' : ''}`}
@@ -114,7 +160,7 @@ export default function StationList({ stations, onStationSelect, selectedStation
               <div className="text-right">
                 <div className="text-sm text-neutral-600 dark:text-neutral-400">Distance</div>
                 <div className="text-xl font-bold text-ev-primary">
-                  {station.distance ? `${station.distance.toFixed(1)}mi` : 'N/A'}
+                  {station.distance ? `${formatIndianNumber(station.distance, 1)} km` : 'N/A'}
                 </div>
               </div>
             </div>
@@ -160,7 +206,7 @@ export default function StationList({ stations, onStationSelect, selectedStation
                   <CreditCard className="h-4 w-4 text-purple-600" />
                   <div>
                     <div className="text-xs text-neutral-600 dark:text-neutral-400">Price</div>
-                    <div className="font-bold text-neutral-900 dark:text-white">${station.pricePerKwh}/kWh</div>
+                    <div className="font-bold text-neutral-900 dark:text-white">{formatIndianCurrency(station.pricePerKwh)}/kWh</div>
                   </div>
                 </div>
               </div>
@@ -197,18 +243,24 @@ export default function StationList({ stations, onStationSelect, selectedStation
                   <span className="text-ev-success">✅ Ready to charge</span>
                 )}
               </div>
-              <Button 
-                size="sm" 
-                variant={station.status === 'available' ? 'default' : 'outline'}
-                className="text-xs"
-              >
-                {station.status === 'available' ? 'Navigate' : 'View Details'}
-              </Button>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="text-xs"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onViewDetails?.(station);
+                  }}
+                >
+                  View Details
+                </Button>
+              </div>
             </div>
           </div>
         ))}
         
-        {stations.length === 0 && (
+        {filteredStations.length === 0 && (
           <div className="p-12 text-center">
             <div className="w-16 h-16 bg-neutral-100 dark:bg-neutral-800 rounded-full flex items-center justify-center mx-auto mb-4">
               <MapPin className="h-8 w-8 text-neutral-400" />

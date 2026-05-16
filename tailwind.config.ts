@@ -62,6 +62,21 @@ export default {
           ring: "var(--sidebar-ring)",
         },
       },
+      fontSize: {
+        xs: ["var(--font-size-base) * 0.75", "1rem"],
+        sm: ["var(--font-size-base) * 0.875", "1.25rem"],
+        base: ["var(--font-size-base)", "1.5rem"],
+        lg: ["var(--font-size-base) * 1.125", "1.75rem"],
+        xl: ["var(--font-size-base) * 1.25", "1.75rem"],
+        "2xl": ["var(--font-size-base) * 1.5", "2rem"],
+        "3xl": ["var(--font-size-base) * 1.875", "2.25rem"],
+        "4xl": ["var(--font-size-base) * 2.25", "2.5rem"],
+        "5xl": ["var(--font-size-base) * 3", "1"],
+        "6xl": ["var(--font-size-base) * 3.75", "1"],
+        "7xl": ["var(--font-size-base) * 4.5", "1"],
+        "8xl": ["var(--font-size-base) * 6", "1"],
+        "9xl": ["var(--font-size-base) * 8", "1"],
+      },
       keyframes: {
         "accordion-down": {
           from: {

@@ -3,13 +3,15 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { type Vehicle, type ChargingStation } from "@shared/schema";
+import { type Vehicle, type ChargingStation } from "@shared/types";
+import { formatIndianCurrency, formatIndianNumber } from "@/lib/utils";
 
 interface LowBatteryModalProps {
   isOpen: boolean;
   onClose: () => void;
   vehicle: Vehicle;
   nearestStation?: ChargingStation;
+  nearestStationDistanceKm?: number;
   onNavigateToStation: () => void;
   onViewAllStations: () => void;
 }
@@ -19,24 +21,18 @@ export default function LowBatteryModal({
   onClose,
   vehicle,
   nearestStation,
+  nearestStationDistanceKm,
   onNavigateToStation,
   onViewAllStations,
 }: LowBatteryModalProps) {
-  const isCritical = vehicle.batteryLevel <= 15;
-  const estimatedDistance = nearestStation ? 0.8 : 0; // Mock distance
+  const batteryLevel = vehicle.batteryLevel ?? 0;
+  const isCritical = batteryLevel <= 15;
+  const estimatedDistance = nearestStationDistanceKm ?? 0;
   const estimatedETA = Math.round((estimatedDistance / 25) * 60); // minutes
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-lg glass-effect animate-bounce-in relative">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="absolute top-4 right-4 text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200 z-10"
-          onClick={onClose}
-        >
-          <X className="h-4 w-4" />
-        </Button>
+      <DialogContent className="max-w-4xl glass-effect animate-bounce-in">
         <DialogHeader className="text-left">
           <DialogTitle className="sr-only">Low Battery Alert</DialogTitle>
           {/* Enhanced Alert Header */}
@@ -67,9 +63,9 @@ export default function LowBatteryModal({
               </div>
               <div>
                 <div className="text-sm text-neutral-600 dark:text-neutral-400">Range Remaining</div>
-                <div className="text-xl font-bold text-neutral-900 dark:text-white">{vehicle.range} mi</div>
+                <div className="text-xl font-bold text-neutral-900 dark:text-white">{formatIndianNumber(vehicle.range ?? 0)} km</div>
                 <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                  ~{Math.round(vehicle.range / 3)} hours at current consumption
+                  ~{Math.round((vehicle.range ?? 0) / 3)} hours at current consumption
                 </div>
               </div>
             </div>
@@ -92,109 +88,106 @@ export default function LowBatteryModal({
           </div>
         </div>
         
-        {/* Enhanced Nearest Station */}
+        {/* Enhanced Nearest Station + Action Buttons Layout */}
         {nearestStation && (
-          <div className="bg-green-50 dark:bg-green-950 border border-green-200 dark:border-green-800 rounded-2xl p-6 mb-6 animate-slide-up">
-            <div className="flex items-center justify-between mb-4">
-              <h4 className="font-bold text-lg text-ev-success flex items-center">
-                <Zap className="h-5 w-5 mr-2" />
-                Nearest Available Station
-              </h4>
-              <Badge variant="default" className="bg-ev-success">
-                RECOMMENDED
-              </Badge>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
+            {/* Left: Station Details */}
+            <div className="md:col-span-2 bg-green-50 dark:bg-green-950 border border-green-200 dark:border-green-800 rounded-2xl p-8 min-h-[450px] animate-slide-up">
+              <div className="flex items-center justify-between mb-4">
+                <h4 className="font-bold text-lg text-ev-success flex items-center">
+                  <Zap className="h-5 w-5 mr-2" />
+                  Nearest Available Station
+                </h4>
+                <Badge variant="default" className="bg-ev-success">
+                  RECOMMENDED
+                </Badge>
+              </div>
+              
+              <div className="space-y-6">
+                <div>
+                  <p className="font-bold text-lg text-neutral-900 dark:text-white">{nearestStation.name}</p>
+                  <div className="flex items-center space-x-2 text-sm text-neutral-600 dark:text-neutral-400 mt-1">
+                    <MapPin className="h-4 w-4" />
+                    <span>{nearestStation.address}</span>
+                  </div>
+                  <div className="flex items-center space-x-1 mt-2">
+                    {[...Array(5)].map((_, i) => (
+                      <Star key={i} className={`h-4 w-4 ${i < 4 ? 'text-yellow-400 fill-current' : 'text-neutral-300'}`} />
+                    ))}
+                    <span className="text-sm text-neutral-600 dark:text-neutral-400 ml-2">4.5 • {nearestStation.networkProvider}</span>
+                  </div>
+                </div>
+                
+                {/* Station Stats Grid */}
+                <div className="grid grid-cols-3 gap-4">
+                  <div className="text-center bg-white dark:bg-neutral-800 rounded-lg p-4">
+                    <MapPin className="h-5 w-5 text-ev-primary mx-auto mb-1" />
+                    <div className="text-xs text-neutral-600 dark:text-neutral-400">Distance</div>
+                    <div className="font-bold text-ev-success">{formatIndianNumber(estimatedDistance, 1)} km</div>
+                  </div>
+                  
+                  <div className="text-center bg-white dark:bg-neutral-800 rounded-lg p-4">
+                    <Clock className="h-5 w-5 text-blue-600 mx-auto mb-1" />
+                    <div className="text-xs text-neutral-600 dark:text-neutral-400">ETA</div>
+                    <div className="font-bold text-blue-600">{estimatedETA} min</div>
+                  </div>
+                  
+                  <div className="text-center bg-white dark:bg-neutral-800 rounded-lg p-4">
+                    <Zap className="h-5 w-5 text-green-600 mx-auto mb-1" />
+                    <div className="text-xs text-neutral-600 dark:text-neutral-400">Available</div>
+                    <div className="font-bold text-green-600">{nearestStation.availablePorts}/{nearestStation.totalPorts}</div>
+                  </div>
+                </div>
+                
+                <div className="bg-white dark:bg-neutral-800 rounded-lg p-5">
+                  <div className="flex items-center justify-between text-sm">
+                    <div className="flex items-center space-x-2">
+                      <Zap className="h-4 w-4 text-ev-primary" />
+                      <span className="font-medium">{nearestStation.powerKw}kW Fast Charging</span>
+                    </div>
+                    <div className="text-neutral-600 dark:text-neutral-400">
+                      {formatIndianCurrency(nearestStation.pricePerKwh)}/kWh
+                    </div>
+                  </div>
+                  <div className="text-xs text-ev-success mt-2">
+                    ⚡ 20% to 80% in ~{Math.round((60 * 75 * 0.6) / nearestStation.powerKw)} minutes
+                  </div>
+                </div>
+              </div>
             </div>
-            
-            <div className="space-y-4">
-              <div>
-                <p className="font-bold text-lg text-neutral-900 dark:text-white">{nearestStation.name}</p>
-                <div className="flex items-center space-x-2 text-sm text-neutral-600 dark:text-neutral-400 mt-1">
-                  <MapPin className="h-4 w-4" />
-                  <span>{nearestStation.address}</span>
-                </div>
-                <div className="flex items-center space-x-1 mt-2">
-                  {[...Array(5)].map((_, i) => (
-                    <Star key={i} className={`h-4 w-4 ${i < 4 ? 'text-yellow-400 fill-current' : 'text-neutral-300'}`} />
-                  ))}
-                  <span className="text-sm text-neutral-600 dark:text-neutral-400 ml-2">4.5 • {nearestStation.networkProvider}</span>
-                </div>
-              </div>
+
+            {/* Right: Action Buttons */}
+            <div className="md:col-span-1 flex flex-col items-center justify-center gap-4">
+              <Button 
+                className="w-full max-w-[220px] flex-1 gradient-primary text-white font-semibold py-6 hover:scale-105 transition-transform shadow-lg rounded-2xl flex flex-col items-center justify-center gap-2"
+                onClick={onNavigateToStation}
+              >
+                <span className="text-lg font-bold">Navigate</span>
+                <span className="text-lg font-bold">Now</span>
+                <Navigation className="w-5 h-5 mt-1" />
+              </Button>
               
-              {/* Station Stats Grid */}
-              <div className="grid grid-cols-3 gap-4">
-                <div className="text-center bg-white dark:bg-neutral-800 rounded-lg p-3">
-                  <MapPin className="h-5 w-5 text-ev-primary mx-auto mb-1" />
-                  <div className="text-xs text-neutral-600 dark:text-neutral-400">Distance</div>
-                  <div className="font-bold text-ev-success">{estimatedDistance} mi</div>
-                </div>
-                
-                <div className="text-center bg-white dark:bg-neutral-800 rounded-lg p-3">
-                  <Clock className="h-5 w-5 text-blue-600 mx-auto mb-1" />
-                  <div className="text-xs text-neutral-600 dark:text-neutral-400">ETA</div>
-                  <div className="font-bold text-blue-600">{estimatedETA} min</div>
-                </div>
-                
-                <div className="text-center bg-white dark:bg-neutral-800 rounded-lg p-3">
-                  <Zap className="h-5 w-5 text-green-600 mx-auto mb-1" />
-                  <div className="text-xs text-neutral-600 dark:text-neutral-400">Available</div>
-                  <div className="font-bold text-green-600">{nearestStation.availablePorts}/{nearestStation.totalPorts}</div>
-                </div>
-              </div>
+              <Button 
+                variant="outline"
+                onClick={onViewAllStations}
+                className="w-full max-w-[220px] flex-1 py-6 rounded-2xl font-semibold flex flex-col items-center justify-center gap-2"
+              >
+                <span className="text-lg font-bold">View All</span>
+                <span className="text-lg font-bold">Stations</span>
+              </Button>
               
-              <div className="bg-white dark:bg-neutral-800 rounded-lg p-4">
-                <div className="flex items-center justify-between text-sm">
-                  <div className="flex items-center space-x-2">
-                    <Zap className="h-4 w-4 text-ev-primary" />
-                    <span className="font-medium">{nearestStation.powerKw}kW Fast Charging</span>
-                  </div>
-                  <div className="text-neutral-600 dark:text-neutral-400">
-                    ${nearestStation.pricePerKwh}/kWh
-                  </div>
-                </div>
-                <div className="text-xs text-ev-success mt-2">
-                  ⚡ 20% to 80% in ~{Math.round((60 * 75 * 0.6) / nearestStation.powerKw)} minutes
-                </div>
-              </div>
+              <Button 
+                variant="outline"
+                onClick={() => {}}
+                className="w-full max-w-[220px] flex-1 py-6 rounded-2xl font-semibold flex flex-col items-center justify-center gap-2"
+              >
+                <span className="text-lg font-bold">Roadside</span>
+                <span className="text-lg font-bold">Assistance</span>
+                <Phone className="w-5 h-5 mt-1" />
+              </Button>
             </div>
           </div>
         )}
-        
-        {/* Enhanced Action Buttons */}
-        <div className="space-y-3">
-          <div className="flex space-x-3">
-            <Button 
-              className="flex-1 gradient-primary text-white font-semibold py-3 hover:scale-105 transition-transform shadow-lg"
-              onClick={onNavigateToStation}
-            >
-              <Navigation className="w-5 h-5 mr-2" />
-              Navigate Now
-            </Button>
-            <Button 
-              variant="outline"
-              onClick={onViewAllStations}
-              className="px-6 py-3"
-            >
-              View All Stations
-            </Button>
-          </div>
-          
-          {/* Emergency Options */}
-          <div className="flex space-x-3">
-            <Button variant="outline" size="sm" className="flex-1 text-xs">
-              <Phone className="w-4 h-4 mr-1" />
-              Roadside Assistance
-            </Button>
-            <Button 
-              variant="ghost"
-              size="sm"
-              className="flex-1 text-xs text-neutral-500 hover:text-neutral-700 dark:text-neutral-400 dark:hover:text-neutral-200"
-              onClick={onClose}
-            >
-              <X className="w-4 h-4 mr-1" />
-              Close
-            </Button>
-          </div>
-        </div>
       </DialogContent>
     </Dialog>
   );
